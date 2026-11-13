@@ -523,6 +523,7 @@ def test_recipe_resolves_preset_from_plugin_config_and_mode_from_recipe_config(
                 "do_parallel": False,
                 "cores": 3,
                 "batch_size": 11,
+                "bypass_boto3_s3_proxy": True,
             }
         },
     )
@@ -565,7 +566,9 @@ def test_recipe_resolves_preset_from_plugin_config_and_mode_from_recipe_config(
         "do_parallel": False,
         "cores": 3,
         "batch_size": 11,
+        "bypass_boto3_s3_proxy": True,
     }
+    assert seen["config"].bypass_boto3_s3_proxy is True
     assert seen["config"].partition_filters == {"category": "event_mapping"}
     assert seen["config"].execution_environment == "local"
     assert seen["config"].batch_size == 11
@@ -1074,6 +1077,24 @@ def test_macro_remains_capacity_limited_default_mode():
         == "latest_up_to_capacity"
     )
     assert 'selection_mode="all_eligible_filtered"' not in runnable_text
+
+
+def test_recipe_rejects_malformed_boto3_s3_proxy_bypass_setting(
+    monkeypatch, recipe_module
+):
+    monkeypatch.setattr(recipe_module.dataiku, "default_project_key", lambda: "P")
+    monkeypatch.setattr(
+        recipe_module,
+        "get_plugin_config",
+        lambda: {"pulse_primary": {"bypass_boto3_s3_proxy": "false"}},
+    )
+    monkeypatch.setattr(recipe_module, "get_recipe_config", lambda: {})
+    monkeypatch.setattr(
+        recipe_module, "get_output_names_for_role", lambda role: ["audit_dataset"]
+    )
+
+    with pytest.raises(ValueError, match="bypass_boto3_s3_proxy"):
+        recipe_module.run()
 
 
 def test_recipe_partial_outcome_writes_audit_then_fails(monkeypatch, recipe_module):

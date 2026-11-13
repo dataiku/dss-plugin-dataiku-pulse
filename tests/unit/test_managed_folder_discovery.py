@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import os
 import sys
 from datetime import date
 from types import SimpleNamespace
@@ -98,6 +99,43 @@ def test_s3_paginated_prefix_listing_translates_to_relative_paths(monkeypatch):
         "/silver/category=event_mapping/module=a/file1.parquet",
         "/silver/category=event_mapping/module=a/instance_name=x/year=2026/month=08/day=24/file3.parquet",
     ]
+
+
+def test_s3_client_direct_proxy_mode_disables_environment_proxy_resolution(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:8080")
+    monkeypatch.setenv("HTTPS_PROXY", "http://secure-proxy.invalid:8443")
+    monkeypatch.setenv("NO_PROXY", "169.254.169.254")
+    before_env = {
+        key: os.environ.get(key) for key in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
+    }
+    monkeypatch.setattr(
+        discovery_s3,
+        "resolve_aws_access",
+        lambda ctx: {
+            "access_key": "access-key",
+            "secret_key": "secret-key",
+            "session_token": "session-token",
+            "region_name": "us-west-2",
+        },
+    )
+
+    inherited_client = discovery_s3._build_s3_client(
+        _Ctx(bucket_or_container="bucket")
+    )
+    direct_client = discovery_s3._build_s3_client(
+        _Ctx(bucket_or_container="bucket", bypass_boto3_s3_proxy=True)
+    )
+
+    assert inherited_client.meta.config.signature_version == "s3v4"
+    assert inherited_client.meta.config.proxies is None
+    assert (
+        inherited_client._endpoint.http_session._proxy_config._proxies["https"]
+        == "http://secure-proxy.invalid:8443"
+    )
+    assert direct_client.meta.config.signature_version == "s3v4"
+    assert direct_client.meta.config.proxies == {}
+    assert direct_client._endpoint.http_session._proxy_config._proxies == {}
+    assert {key: os.environ.get(key) for key in before_env} == before_env
 
 
 def test_azure_credential_selection_and_prefix_listing(monkeypatch):

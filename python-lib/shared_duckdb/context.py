@@ -20,10 +20,16 @@ class StorageContext:
     folder_root: str
     bucket_or_container: str | None
     blob_header: str
+    bypass_boto3_s3_proxy: bool = False
     cached_connection_info: dict[str, Any] = field(default_factory=dict)
 
 
-def build_storage_context(*, project_key: str, folder_lookup: str = "partitioned_data") -> StorageContext:
+def build_storage_context(
+    *,
+    project_key: str,
+    folder_lookup: str = "partitioned_data",
+    bypass_boto3_s3_proxy: bool = False,
+) -> StorageContext:
     client = dataiku.api_client()
     project = client.get_project(project_key)
 
@@ -90,5 +96,6 @@ def build_storage_context(*, project_key: str, folder_lookup: str = "partitioned
         folder_root=folder_root,
         bucket_or_container=bucket_or_container,
         blob_header=blob_header,
+        bypass_boto3_s3_proxy=bypass_boto3_s3_proxy,
         cached_connection_info=conn_info if isinstance(conn_info, dict) else {},
     )

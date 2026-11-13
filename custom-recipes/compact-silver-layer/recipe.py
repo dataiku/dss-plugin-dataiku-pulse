@@ -121,6 +121,15 @@ def _resolve_batch_size(param_set: dict[str, Any]) -> int:
     return int(param_set.get("batch_size", 25))
 
 
+def _resolve_bypass_boto3_s3_proxy(param_set: dict[str, Any]) -> bool:
+    value = param_set.get("bypass_boto3_s3_proxy", False)
+    if isinstance(value, bool):
+        return value
+    raise ValueError(
+        "Invalid pulse_primary.bypass_boto3_s3_proxy; expected a boolean value"
+    )
+
+
 def _resolve_category_filter(recipe_config: dict[str, Any]) -> tuple[str, bool]:
     if "category_filter" not in recipe_config:
         return EVENT_MAPPING_CATEGORY, True
@@ -534,6 +543,7 @@ def run():
     )
     execution_environment = get_dss_execution_environment()
     batch_size = _resolve_batch_size(param_set)
+    bypass_boto3_s3_proxy = _resolve_bypass_boto3_s3_proxy(param_set)
 
     dataset = dataiku.Dataset(audit_dataset_name)
     writer = _open_audit_writer(dataset, pd.DataFrame(columns=AUDIT_COLUMNS))
@@ -565,6 +575,7 @@ def run():
                 excluded_modules=excluded_modules,
                 selection_mode="all_eligible_filtered",
                 reprocess_compacted_files=reprocess_compacted_files,
+                bypass_boto3_s3_proxy=bypass_boto3_s3_proxy,
             ),
             on_outcomes=lambda stream_result, selected_partitions, outcomes: _stream_audit_batch(
                 writer=writer,

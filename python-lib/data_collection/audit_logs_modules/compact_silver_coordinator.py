@@ -53,6 +53,7 @@ class CompactRunConfig:
     )
     excluded_modules: tuple[str, ...] = ()
     reprocess_compacted_files: bool = False
+    bypass_boto3_s3_proxy: bool = False
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,14 @@ def _process_rss_mb() -> int | None:
     except (OSError, ValueError):
         return None
     return None
+
+
+def _build_compact_storage_context(config: CompactRunConfig) -> Any:
+    return build_storage_context(
+        project_key=config.project_key,
+        folder_lookup=config.folder_lookup,
+        bypass_boto3_s3_proxy=config.bypass_boto3_s3_proxy,
+    )
 
 
 def _selected_partitions_source_file_count(
@@ -326,9 +335,7 @@ def run_compact_silver_streaming(
         param_set=config.param_set,
         execution_environment=config.execution_environment,
     )
-    storage_ctx = build_storage_context(
-        project_key=config.project_key, folder_lookup=config.folder_lookup
-    )
+    storage_ctx = _build_compact_storage_context(config)
     if config.selection_mode != "all_eligible_filtered":
         raise ValueError(
             f"Streaming compact execution does not support selection_mode={config.selection_mode!r}"
@@ -343,9 +350,7 @@ def run_compact_silver_streaming(
         logger.info("Compact SILVER module discovery started")
         module_prefixes = list(
             iter_managed_folder_child_prefixes(
-                build_storage_context(
-                    project_key=config.project_key, folder_lookup=config.folder_lookup
-                ),
+                _build_compact_storage_context(config),
                 relative_prefix=config.relative_prefix,
                 expected_partition_key="module",
             )
@@ -403,9 +408,7 @@ def run_compact_silver_streaming(
         category_failed = 0
         for module_entry in module_manifest:
             queue.mark_module_status(module=module_entry.module, status="listing")
-            module_storage_ctx = build_storage_context(
-                project_key=config.project_key, folder_lookup=config.folder_lookup
-            )
+            module_storage_ctx = _build_compact_storage_context(config)
             listing_started = time.monotonic()
             logger.info(
                 "Compact SILVER module listing started module=%s", module_entry.module
@@ -485,6 +488,7 @@ def run_compact_silver_streaming(
                     storage_ctx_factory=lambda: build_storage_context(
                         project_key=config.project_key,
                         folder_lookup=config.folder_lookup,
+                        bypass_boto3_s3_proxy=config.bypass_boto3_s3_proxy,
                     ),
                     target=target,
                     selected_partitions=queue_batch.selected_partitions,
@@ -580,9 +584,7 @@ def run_compact_silver(config: CompactRunConfig) -> CompactRunResult:
         param_set=config.param_set,
         execution_environment=config.execution_environment,
     )
-    storage_ctx = build_storage_context(
-        project_key=config.project_key, folder_lookup=config.folder_lookup
-    )
+    storage_ctx = _build_compact_storage_context(config)
     if config.selection_mode == "all_eligible_filtered":
         selected_batch = select_all_eligible_partition_paths_batch(
             storage_ctx,
@@ -615,6 +617,7 @@ def run_compact_silver(config: CompactRunConfig) -> CompactRunResult:
         storage_ctx_factory=lambda: build_storage_context(
             project_key=config.project_key,
             folder_lookup=config.folder_lookup,
+            bypass_boto3_s3_proxy=config.bypass_boto3_s3_proxy,
         ),
         target=target,
         selected_partitions=selected_batch.selected_partitions,

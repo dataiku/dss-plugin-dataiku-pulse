@@ -81,6 +81,14 @@
             "mandatory": true
         },
         {
+            "name": "bypass_boto3_s3_proxy",
+            "label": "Bypass proxy for Boto3 S3 requests",
+            "type": "BOOLEAN",
+            "description": "When enabled, Compact SILVER native Boto3 S3 discovery connects directly instead of using HTTP/HTTPS proxy environment variables. Requires direct S3 connectivity and does not affect DuckDB or Dataiku-managed transfers.",
+            "mandatory": false,
+            "defaultValue": false
+        },
+        {
             "name": "connection_gcs",
             "label": "Connection is GCS",
             "type": "BOOLEAN",

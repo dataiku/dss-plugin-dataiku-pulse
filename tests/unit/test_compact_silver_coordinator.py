@@ -222,12 +222,17 @@ def test_run_compact_silver_recipe_mode_uses_all_eligible_selection_and_worker_s
             _selected_partition("21"),
         ],
     )
-    storage_ctx = SimpleNamespace(connection_type="EC2")
     seen = {}
 
-    monkeypatch.setattr(
-        coordinator, "build_storage_context", lambda **kwargs: storage_ctx
-    )
+    def fake_build_storage_context(**kwargs):
+        seen.setdefault("storage_context_kwargs", []).append(kwargs)
+        return SimpleNamespace(
+            connection_type="EC2",
+            folder_id="folder",
+            bypass_boto3_s3_proxy=kwargs.get("bypass_boto3_s3_proxy", False),
+        )
+
+    monkeypatch.setattr(coordinator, "build_storage_context", fake_build_storage_context)
     monkeypatch.setattr(
         coordinator,
         "resolve_worker_resolution",
@@ -270,6 +275,7 @@ def test_run_compact_silver_recipe_mode_uses_all_eligible_selection_and_worker_s
             execution_environment="container-name",
             batch_size=25,
             selection_mode="all_eligible_filtered",
+            bypass_boto3_s3_proxy=True,
         )
     )
 
@@ -281,6 +287,15 @@ def test_run_compact_silver_recipe_mode_uses_all_eligible_selection_and_worker_s
     }
     assert seen["run_partition_jobs"]["batch_size"] == 1
     assert seen["run_partition_jobs"]["n_jobs"] == 1
+    assert seen["run_partition_jobs"]["storage_ctx"].bypass_boto3_s3_proxy is True
+    assert (
+        seen["run_partition_jobs"]["storage_ctx_factory"]().bypass_boto3_s3_proxy
+        is True
+    )
+    assert all(
+        kwargs["bypass_boto3_s3_proxy"] is True
+        for kwargs in seen["storage_context_kwargs"]
+    )
     assert result.selection_mode == "all_eligible_filtered"
     assert result.dispatch_batch_size == 1
 
@@ -296,12 +311,17 @@ def test_run_compact_silver_local_sequential_recipe_mode_uses_partition_cap_for_
             _selected_partition("21"),
         ],
     )
-    storage_ctx = SimpleNamespace(connection_type="EC2")
     seen = {}
 
-    monkeypatch.setattr(
-        coordinator, "build_storage_context", lambda **kwargs: storage_ctx
-    )
+    def fake_build_storage_context(**kwargs):
+        seen.setdefault("storage_context_kwargs", []).append(kwargs)
+        return SimpleNamespace(
+            connection_type="EC2",
+            folder_id="folder",
+            bypass_boto3_s3_proxy=kwargs.get("bypass_boto3_s3_proxy", False),
+        )
+
+    monkeypatch.setattr(coordinator, "build_storage_context", fake_build_storage_context)
     monkeypatch.setattr(
         coordinator,
         "resolve_worker_resolution",
@@ -351,7 +371,6 @@ def test_run_compact_silver_local_sequential_recipe_mode_uses_partition_cap_for_
 
 
 def test_run_compact_silver_streaming_uses_queue_batches_and_cleans_up(monkeypatch):
-    storage_ctx = SimpleNamespace(connection_type="EC2", folder_id="folder")
     seen = {"status_updates": [], "callbacks": []}
 
     class FakeQueue:
@@ -411,9 +430,15 @@ def test_run_compact_silver_streaming_uses_queue_batches_and_cleans_up(monkeypat
         def close(self):
             seen["closed"] = True
 
-    monkeypatch.setattr(
-        coordinator, "build_storage_context", lambda **kwargs: storage_ctx
-    )
+    def fake_build_storage_context(**kwargs):
+        seen.setdefault("storage_context_kwargs", []).append(kwargs)
+        return SimpleNamespace(
+            connection_type="EC2",
+            folder_id="folder",
+            bypass_boto3_s3_proxy=kwargs.get("bypass_boto3_s3_proxy", False),
+        )
+
+    monkeypatch.setattr(coordinator, "build_storage_context", fake_build_storage_context)
     monkeypatch.setattr(
         coordinator,
         "iter_managed_folder_child_prefixes",
@@ -439,6 +464,9 @@ def test_run_compact_silver_streaming_uses_queue_batches_and_cleans_up(monkeypat
     )
 
     def fake_run_partition_jobs(**kwargs):
+        seen.setdefault("worker_context_modes", []).append(
+            kwargs["storage_ctx_factory"]().bypass_boto3_s3_proxy
+        )
         return "joblib_threads", [
             SimpleNamespace(
                 status="succeeded",
@@ -462,6 +490,7 @@ def test_run_compact_silver_streaming_uses_queue_batches_and_cleans_up(monkeypat
             execution_environment="container",
             batch_size=25,
             selection_mode="all_eligible_filtered",
+            bypass_boto3_s3_proxy=True,
         ),
         on_outcomes=lambda stream_result, selected_partitions, outcomes: seen[
             "callbacks"
@@ -481,6 +510,12 @@ def test_run_compact_silver_streaming_uses_queue_batches_and_cleans_up(monkeypat
         "category": "event_mapping",
         "module": "administration",
     }
+    assert seen["populate"]["storage_ctx"].bypass_boto3_s3_proxy is True
+    assert seen["worker_context_modes"] == [True, True]
+    assert all(
+        kwargs["bypass_boto3_s3_proxy"] is True
+        for kwargs in seen["storage_context_kwargs"]
+    )
     assert seen["batch_sizes"] == [2, 2, 2]
     assert seen["status_updates"] == [
         ("23", "succeeded"),

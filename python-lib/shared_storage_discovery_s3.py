@@ -22,10 +22,13 @@ S3_EXPIRED_TOKEN_RETRY_LIMIT = 3
 
 def _build_s3_client(ctx: StorageContextLike):
     aws_access = resolve_aws_access(ctx)
+    config_kwargs: dict[str, Any] = {"signature_version": "s3v4"}
+    if getattr(ctx, "bypass_boto3_s3_proxy", False) is True:
+        config_kwargs["proxies"] = {}
     return boto3.client(
         "s3",
         region_name=aws_access["region_name"],
-        config=Config(signature_version="s3v4"),
+        config=Config(**config_kwargs),
         aws_access_key_id=aws_access["access_key"],
         aws_secret_access_key=aws_access["secret_key"],
         aws_session_token=aws_access["session_token"],
