@@ -14,6 +14,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from data_collection.audit_logs_modules import event_mapping_replay as replay
+from data_collection.helper import dss_folder_writer
 import shared_storage_discovery as discovery
 import shared_storage_parquet_s3 as parquet_s3
 
@@ -2032,6 +2033,102 @@ def _write_agent_tools_table(path: Path, columns: dict[str, pa.Array]) -> None:
     pq.write_table(pa.table(columns), path)
 
 
+@pytest.mark.parametrize("staged", [False, True])
+def test_module_contract_replacements_preserve_nullable_extras_schema(monkeypatch, tmp_path, staged):
+    folder = _MemoryFolder()
+    monkeypatch.setattr(replay, "get_managed_folder_handle", lambda target: folder)
+    monkeypatch.setattr(
+        dss_folder_writer,
+        "upload_bytes",
+        lambda **kwargs: folder.files.__setitem__(str(kwargs["output_path"]), kwargs["content"]),
+    )
+    output_paths = []
+    for index, description in enumerate([None, "An agent tool"], start=1):
+        record = _agent_tools_record_for_path(str(tmp_path / f"source-{index}.parquet"), index=index)
+        folder.files[record.relative_path] = b"source"
+        source_df = pd.DataFrame(
+            [{
+                "instance_name": "design",
+                "run_ts": "2026-09-22T13:51:22Z",
+                "project_key": "PRJ",
+                "agent_tools_id": f"tool-{index}",
+                "agent_tools_type": "macro",
+                "agent_tools_name": "Tool",
+                "agent_tools_description": description,
+            }]
+        )
+        if staged:
+            database_path = tmp_path / f"stage-{index}.duckdb"
+            con = duckdb.connect(str(database_path))
+            con.register("source", source_df)
+            con.execute("CREATE TABLE dedup_stage AS SELECT 0 AS __compact_row_order, * FROM source")
+            con.close()
+            result = replay.process_staged_compact_partition(
+                target=object(),
+                selected_records=[record],
+                source_relative_paths=[record.relative_path],
+                database_path=database_path,
+                normalize_silver_mode=True,
+                processing_mode=replay.COMPACT_PROCESSING_MODE_MODULE_CONTRACT,
+                run_epoch_ms=1790096411000 + index,
+            ).apply_result
+        else:
+            plans, _ = replay.plan_compact_selected_day(
+                selected_records=[record],
+                selected_df=source_df,
+                normalize_silver_mode=True,
+                processing_mode=replay.COMPACT_PROCESSING_MODE_MODULE_CONTRACT,
+                run_epoch_ms=1790096411000 + index,
+            )
+            result, _, _ = replay.apply_compact_replacement_plan_iterator(
+                target=object(), folder=folder, source_relative_paths=[record.relative_path], plans=iter(plans)
+            )
+        assert result.status == "succeeded", result.message
+        payload = folder.files[result.written_paths[0]]
+        assert pq.read_schema(io.BytesIO(payload)).field("extras").type == pa.string()
+        output_path = tmp_path / f"replacement-{index}.parquet"
+        output_path.write_bytes(payload)
+        output_paths.append(str(output_path))
+
+    with duckdb.connect(":memory:") as con:
+        rows = con.execute(
+            "SELECT agent_tools_id, extras FROM read_parquet(?, hive_partitioning=true) ORDER BY agent_tools_id",
+            [output_paths],
+        ).fetchall()
+    assert rows == [("tool-1", None), ("tool-2", '{"agent_tools_description": "An agent tool"}')]
+
+
+def test_module_contract_integer_extras_replacement_rejected_before_source_delete(monkeypatch, tmp_path):
+    record = _agent_tools_record_for_path(str(tmp_path / "source.parquet"), index=1)
+    folder = _MemoryFolder()
+    folder.files[record.relative_path] = b"source"
+    plans, _ = replay.plan_compact_selected_day(
+        selected_records=[record],
+        selected_df=pd.DataFrame([{"run_ts": "2026-09-22T13:51:22Z", "agent_tools_id": "tool"}]),
+        normalize_silver_mode=True,
+        processing_mode=replay.COMPACT_PROCESSING_MODE_MODULE_CONTRACT,
+        run_epoch_ms=1790096411000,
+    )
+
+    def upload_malformed(**kwargs):
+        malformed = kwargs["df"].copy()
+        malformed["extras"] = 123
+        buffer = io.BytesIO()
+        malformed.to_parquet(buffer, index=False, engine="pyarrow")
+        folder.files[str(kwargs["output_path"])] = buffer.getvalue()
+
+    monkeypatch.setattr(replay, "upload_parquet", upload_malformed)
+    result, _, _ = replay.apply_compact_replacement_plan_iterator(
+        target=object(), folder=folder, source_relative_paths=[record.relative_path], plans=iter(plans)
+    )
+    assert result.status == "verification_failed_cleaned"
+    assert "extras" in result.message and "int64" in result.message
+    assert result.deleted_source_paths == ()
+    assert result.retained_source_paths == (record.relative_path,)
+    assert folder.files[record.relative_path] == b"source"
+    assert folder.deleted == list(result.written_paths)
+
+
 def _patch_local_s3(monkeypatch):
     import pyarrow.fs as pa_fs
 
@@ -2163,7 +2260,7 @@ def test_module_contract_compact_ingests_mixed_physical_types_before_typed_stagi
     assert summary.input_rows == 3
     assert summary.metrics[0].rows == 3
     assert len(write_plans) == 2
-    assert write_plans[0].expected_arrow_types == {"run_ts": pa.timestamp("ns", tz="UTC")}
+    assert write_plans[0].expected_arrow_types == {"run_ts": pa.timestamp("ns", tz="UTC"), "extras": pa.string()}
 
 
 def test_module_contract_tolerant_ingestion_does_not_replace_strict_shared_reader(monkeypatch, tmp_path):

@@ -455,11 +455,14 @@ def _expected_arrow_types_for_module_contract(*, category: str, module_name: str
     canonical_types = _canonical_arrow_types_for_module_contract(
         category=category, module_name=module_name
     )
-    return {
+    expected_types = {
         column_name: arrow_type
         for column_name, arrow_type in canonical_types.items()
         if pa.types.is_timestamp(arrow_type)
     }
+    if "extras" in _output_columns_for_module_contract(category=category, module_name=module_name):
+        expected_types["extras"] = pa.string()
+    return expected_types
 
 
 def _is_nullish(value: Any) -> bool:
@@ -1086,7 +1089,9 @@ def _restore_dataframe_types_from_arrow_schema(
     for column_name, arrow_type in expected_arrow_types.items():
         if column_name not in out.columns:
             continue
-        if pa.types.is_timestamp(arrow_type):
+        if pa.types.is_string(arrow_type):
+            out[column_name] = out[column_name].astype("string")
+        elif pa.types.is_timestamp(arrow_type):
             timezone_name = arrow_type.tz
             if timezone_name:
                 dtype = pd.DatetimeTZDtype(unit=arrow_type.unit, tz=timezone_name)
@@ -1500,6 +1505,8 @@ def _chunked_plan_iterator(
         expected_duckdb_types = _duckdb_column_type_map(
             con, table_name, exclude_columns={_STAGE_ORDER_COLUMN}
         )
+        if "extras" in expected_duckdb_types:
+            expected_duckdb_types["extras"] = "VARCHAR"
         expected_arrow_types = _expected_arrow_types_for_module_contract(
             category=category, module_name=module_name
         )
