@@ -13,7 +13,7 @@ from dateutil.relativedelta import relativedelta
 from dataiku.runnables import ResultTable, Runnable
 
 from data_collection.audit_logs_modules.audit_paths import resolve_audit_logs_dir
-from data_collection.data_collection.instance import get_instance_name
+from data_collection.data_collection.instance import resolve_instance_identity
 from data_collection.data_normalizer import check_silver_dq, normalize_silver
 from data_collection.helper import (
     CursorSpec,
@@ -401,13 +401,21 @@ class MyRunnable(Runnable):
         ctx: PulseMacroContext = build_context(plugin_config=self.plugin_config)
         self.param_set = ctx.param_set
 
+        identity = resolve_instance_identity(ctx.local_client, self.param_set.get("worker_hosts"))
+        instance_name = identity.identity
+        if not instance_name:
+            raise ValueError("Could not determine instance_name")
+        identity_details = (
+            f"instance_identity={instance_name}; identity_method={identity.method}; "
+            f"identity_status={'warning' if identity.fallback_reason else 'info'}; "
+            f"identity_fallback_reason={identity.fallback_reason or ''}"
+        )
+        log_identity = logger.warning if identity.fallback_reason else logger.info
+        log_identity("Audit %s", identity_details)
+
         repo_root = Path(__file__).resolve().parents[2]
         audit_dir = resolve_audit_logs_dir(client=ctx.local_client, repo_root=repo_root)
         logger.info("Resolved audit log directory: %s", audit_dir)
-
-        instance_name = get_instance_name(ctx.local_client)
-        if not instance_name:
-            raise ValueError("Could not determine instance_name")
 
         run_dt = datetime.now(timezone.utc)
         run_ts = run_dt.isoformat()
@@ -950,7 +958,7 @@ class MyRunnable(Runnable):
                     "Audit raw backup was enabled, but no eligible rows remained after timestamp and delta filtering"
                 )
             logger.info("No new audit rows found after %s", last_update)
-            return "No new audit rows"
+            return f"No new audit rows; {identity_details}"
 
         if backup_raw and stats.raw_backups_written == 0:
             logger.info(
@@ -1031,6 +1039,7 @@ class MyRunnable(Runnable):
             str(sum(item.wrote_groups for item in processor_results)),
             (
                 f"files_scanned={files_scanned}; chunks_scanned={chunks_scanned}; "
+                f"{identity_details}; "
                 f"available_file_count={available_file_count}; selected_file_count={len(files)}; "
                 f"selected_oldest_mtime={(selected_oldest_mtime.isoformat() if selected_oldest_mtime is not None else '')}; "
                 f"selected_newest_mtime={(selected_newest_mtime.isoformat() if selected_newest_mtime is not None else '')}; "

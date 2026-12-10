@@ -40,11 +40,13 @@ def collect_all_projects(
     n_jobs: int = 1,
     batch_size: int = 25,
     output_folder_target: DSSFolderTarget = DSSFolderTarget(project_key="DATA_COLLECTION"),
+    instance_name: str | None = None,
 ) -> CollectAllProjectsResult:
     if project_keys is None:
         project_keys = list_project_keys(client)
 
-    instance_name = get_instance_name(client)
+    if instance_name is None:
+        instance_name = get_instance_name(client)
     if not instance_name:
         raise ValueError("Could not determine instance_name (nodeId/installId)")
 

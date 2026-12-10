@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
+from dataikuapi.utils import DataikuException
 
 
 RUNNABLE_PATH = Path(__file__).resolve().parents[2] / "python-runnables" / "data-gather-audit-logs" / "runnable.py"
@@ -41,14 +43,13 @@ def _install_common_fakes(monkeypatch, runnable_module, audit_dir: Path, *, chun
             "pulse_audit_logs_chunk_size": chunk_size,
             "pulse_backup_audit_logs": False,
         },
-        local_client=object(),
+        local_client=SimpleNamespace(get_instance_info=lambda: SimpleNamespace(raw={"nodeId": "dss-prod"})),
         remote_client=object(),
     )
 
     monkeypatch.setattr(runnable_module, "build_context", lambda plugin_config: ctx)
     monkeypatch.setattr(runnable_module, "datetime", _FixedDatetime)
     monkeypatch.setattr(runnable_module, "resolve_audit_logs_dir", lambda client, repo_root: audit_dir)
-    monkeypatch.setattr(runnable_module, "get_instance_name", lambda client: "dss-prod")
     monkeypatch.setattr(runnable_module, "ensure_output_folder", lambda param_set, remote_client: target)
     monkeypatch.setattr(
         runnable_module.MyRunnable,
@@ -71,6 +72,83 @@ class _FixedDatetime(datetime):
 
 def _ok_dq(runnable_module):
     return SimpleNamespace(ok=True, errors=[])
+
+
+@pytest.mark.parametrize("dq_ok", [True, False])
+def test_worker_name_reaches_audit_chunks_and_paths(monkeypatch, tmp_path, dq_ok):
+    module = _load_runnable_module()
+    audit_dir = tmp_path / "audit"
+    _write_audit_log(audit_dir, [{"timestamp": "2026-09-02T10:00:00Z", "topic": "generic", "message_msgType": "WEBAPP_VIEW"}])
+    _target, updates = _install_common_fakes(monkeypatch, module, audit_dir)
+    calls = []
+    client = SimpleNamespace(
+        get_general_settings=lambda: SimpleNamespace(get_raw=lambda: {"studioExternalUrl": "https://worker.example"}),
+        get_instance_info=lambda: pytest.fail("new identity should not query legacy"),
+    )
+    workers = [{"worker_naming_convention": "new", "worker_url": "https://worker.example", "worker_name": "Worker-A"}]
+    params = {"worker_hosts": workers, "pulse_backup_audit_logs": True}
+    monkeypatch.setattr(module, "build_context", lambda **kwargs: SimpleNamespace(param_set=params, local_client=client, remote_client=object()))
+    resolver = module.resolve_instance_identity
+    def resolve_once(local_client, worker_hosts):
+        calls.append((local_client, worker_hosts))
+        return resolver(local_client, worker_hosts)
+    monkeypatch.setattr(module, "resolve_instance_identity", resolve_once)
+    inputs = []
+    def process(frame):
+        inputs.append(frame.copy())
+        return pd.DataFrame([{"dataiku_category": "webapps", "timestamp": frame.iloc[0]["timestamp"]}])
+    monkeypatch.setattr(module, "_load_processor_names", lambda: ["event_mapping"])
+    monkeypatch.setattr(module, "_load_processors", lambda names: ({"event_mapping": SimpleNamespace(main=process)}, {}))
+    monkeypatch.setattr(module, "normalize_silver", lambda **kwargs: kwargs["df"].assign(instance_name=kwargs["instance_name"]))
+    monkeypatch.setattr(module, "check_silver_dq", lambda frame: SimpleNamespace(ok=dq_ok, errors=["dq"] if not dq_ok else []))
+    uploads = []
+    monkeypatch.setattr(module, "upload_parquet", lambda **kwargs: uploads.append(kwargs))
+    monkeypatch.setattr(module, "upload_json_gzip", lambda **kwargs: uploads.append(kwargs))
+    result = module.MyRunnable("P", {}, {}).run(None)
+    assert len(calls) == 1
+    assert inputs[0].iloc[0]["instance_name"] == "Worker-A"
+    assert all("instance_name=Worker-A" in str(item["output_path"]) for item in uploads)
+    assert any("/raw/" in str(item["output_path"]) for item in uploads)
+    assert any(("/silver/" if dq_ok else "/silver_fail/") in str(item["output_path"]) for item in uploads)
+    if not dq_ok:
+        assert any(item.get("payload", {}).get("instance_name") == "Worker-A" for item in uploads if isinstance(item.get("payload"), dict))
+    assert bool(updates) == dq_ok
+    summary = next(row for row in result.records if row[0] == "__summary__")
+    assert "instance_identity=Worker-A; identity_method=worker-name-external-match" in summary[4]
+
+
+def test_audit_fallback_summary_and_configuration_failure(monkeypatch, tmp_path, caplog):
+    module = _load_runnable_module()
+    audit_dir = tmp_path / "audit"
+    audit_dir.mkdir()
+    _install_common_fakes(monkeypatch, module, audit_dir)
+    worker = {"worker_naming_convention": "new", "worker_url": "https://worker.example", "worker_name": "Worker-A"}
+    def denied():
+        raise DataikuException("secret-value")
+    client = SimpleNamespace(get_general_settings=denied, get_instance_info=lambda: SimpleNamespace(raw={"nodeId": "design"}))
+    params = {"worker_hosts": [worker]}
+    monkeypatch.setattr(module, "build_context", lambda **kwargs: SimpleNamespace(param_set=params, local_client=client, remote_client=object()))
+    monkeypatch.setattr(module, "_load_processor_names", lambda: [])
+    monkeypatch.setattr(module, "_load_processors", lambda names: ({}, {}))
+    result = module.MyRunnable("P", {}, {}).run(None)
+    assert "identity_method=legacy-fallback" in result
+    assert "identity_status=warning" in result
+    assert "identity_fallback_reason=general settings discovery failed" in result
+    assert "secret-value" not in result and "secret-value" not in caplog.text
+    params["worker_hosts"] = {}
+    monkeypatch.setattr(module, "resolve_audit_logs_dir", lambda **kwargs: pytest.fail("discovery before configuration validation"))
+    with pytest.raises(ValueError, match="worker_hosts"):
+        module.MyRunnable("P", {}, {}).run(None)
+
+
+def test_audit_falsey_identity_fails_before_output(monkeypatch, tmp_path):
+    module = _load_runnable_module()
+    _install_common_fakes(monkeypatch, module, tmp_path)
+    client = SimpleNamespace(get_instance_info=lambda: SimpleNamespace(raw={}))
+    monkeypatch.setattr(module, "build_context", lambda **kwargs: SimpleNamespace(param_set={}, local_client=client, remote_client=object()))
+    monkeypatch.setattr(module, "resolve_audit_logs_dir", lambda **kwargs: pytest.fail("unexpected audit discovery"))
+    with pytest.raises(ValueError, match="Could not determine instance_name"):
+        module.MyRunnable("P", {}, {}).run(None)
 
 
 def test_event_mapping_writes_each_chunk_directly_without_final_concat(monkeypatch, tmp_path):

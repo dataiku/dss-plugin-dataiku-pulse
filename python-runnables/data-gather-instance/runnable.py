@@ -8,7 +8,7 @@ from pathlib import Path
 
 from dataiku.runnables import ResultTable, Runnable
 
-from data_collection.data_collection.instance import get_instance_name
+from data_collection.data_collection.instance import resolve_instance_identity
 from data_collection.data_collection.introspection import get_noarg_list_methods
 from data_collection.exclusion_config import load_exclusions, load_inclusions
 from data_collection.helper import (
@@ -264,9 +264,13 @@ class MyRunnable(Runnable):
         ctx: PulseMacroContext = build_context(plugin_config=self.plugin_config)
         self.param_set = ctx.param_set
 
-        instance_name = get_instance_name(ctx.local_client)
+        identity = resolve_instance_identity(ctx.local_client, self.param_set.get("worker_hosts"))
+        instance_name = identity.identity
         if not instance_name:
             raise ValueError("Could not determine instance_name (nodeId/installId)")
+        identity_details = f"method={identity.method}; fallback_reason={identity.fallback_reason or ''}"
+        log_identity = logger.warning if identity.fallback_reason else logger.info
+        log_identity("Instance identity=%s; %s", instance_name, identity_details)
 
         run_dt = datetime.now(timezone.utc)
         run_ts = run_dt.isoformat()
@@ -408,6 +412,7 @@ class MyRunnable(Runnable):
         rt.add_column(5, "details", "STRING")
 
         for row in [
+            ("instance_identity", str(instance_name), "summary", "warning" if identity.fallback_reason else "info", identity_details),
             ("list_methods_total", str(len(methods)), "summary", "info", ""),
             ("custom_methods_total", str(len(custom_methods)), "summary", "info", ""),
             ("project_inclusions_total", str(len(project_inclusions)), "summary", "info", ""),

@@ -11,6 +11,7 @@ from dateutil.relativedelta import relativedelta
 from dataiku.runnables import ResultTable, Runnable
 
 from data_collection.data_collection.collect_all_projects import collect_all_projects
+from data_collection.data_collection.instance import resolve_instance_identity
 from data_collection.helper import (
     CursorSpec,
     PulseMacroContext,
@@ -124,6 +125,14 @@ class MyRunnable(Runnable):
         ctx: PulseMacroContext = build_context(plugin_config=self.plugin_config)
         self.param_set = ctx.param_set
 
+        identity = resolve_instance_identity(ctx.local_client, self.param_set.get("worker_hosts"))
+        instance_name = identity.identity
+        if not instance_name:
+            raise ValueError("Could not determine instance_name (nodeId/installId)")
+        identity_details = f"method={identity.method}; fallback_reason={identity.fallback_reason or ''}"
+        log_identity = logger.warning if identity.fallback_reason else logger.info
+        log_identity("Instance identity=%s; %s", instance_name, identity_details)
+
         target = ensure_output_folder(param_set=self.param_set, remote_client=ctx.remote_client)
         since = self._read_projects_delta(ctx.local_client)
         project_keys = self._resolve_project_keys(ctx.local_client, since=since)
@@ -141,6 +150,7 @@ class MyRunnable(Runnable):
             n_jobs=(self.n_jobs if self.do_parallel else 1),
             batch_size=self.batch_size,
             output_folder_target=target,
+            instance_name=instance_name,
         )
 
         has_project_errors = any(project_result.errors for project_result in result.per_project.values())
@@ -166,6 +176,7 @@ class MyRunnable(Runnable):
         rt.add_column(5, "details", "STRING")
 
         for row in [
+            ("instance_identity", str(instance_name), "summary", "warning" if identity.fallback_reason else "info", identity_details),
             ("projects_selected", str(len(project_keys)), "summary", "info", ""),
             ("projects_collected", str(len(result.collected_projects)), "summary", "info", ""),
             ("project_method_results", str(total_methods), "summary", "info", ""),
