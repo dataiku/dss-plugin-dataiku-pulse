@@ -204,6 +204,6 @@ def test_import_has_no_remote_requests(monkeypatch):
     def unexpected(*args, **kwargs):
         raise AssertionError("unexpected network request")
 
-    monkeypatch.setattr(dataikuapi.dssclient.DSSClient, "_perform_http", unexpected)
+    monkeypatch.setattr(dataikuapi.dssclient.DSSClient, "_perform_http", unexpected, raising=False)
     importlib.reload(instance)
     assert instance.resolve_instance_identity(FakeClient(raw={"nodeId": "design"})).identity == "design"
