@@ -240,7 +240,6 @@ def test_instance_new_identity_reaches_existing_method_output_paths(monkeypatch,
             raise ValueError("method failed")
         monkeypatch.setattr(module, "get_noarg_list_methods", lambda obj: {"list_users": fail} if obj is client else {})
     monkeypatch.setattr(rules, "load_method_rules", lambda scope: {})
-    monkeypatch.setattr(rules, "raw_to_dataframe", lambda payload: pd.DataFrame([{"value": 1}]))
     monkeypatch.setattr(rules, "normalize_silver", lambda **kwargs: pd.DataFrame([{"instance_name": kwargs["instance_name"]}]))
     monkeypatch.setattr(rules, "check_silver_dq", lambda frame: SimpleNamespace(ok=mode != "dq_failure", errors=["dq"]))
     outputs = []
@@ -252,6 +251,26 @@ def test_instance_new_identity_reaches_existing_method_output_paths(monkeypatch,
     result = module.MyRunnable("P", {}, {}).run(None)
     assert len(calls) == 1
     assert outputs and all("instance_name=Worker-A" in str(item["output_path"]) for item in outputs)
-    expected = {"success": "/silver/", "dq_failure": "/silver_fail/", "call_failure": "/raw_errors/"}
-    assert any(expected[mode] in str(item["output_path"]) for item in outputs)
+    method_row = next(row for row in result.records if row[0] == "list_users")
+    assert method_row[3] == {"success": "silver_written", "dq_failure": "silver_failed_dq", "call_failure": "call_failed"}[mode]
+    artifacts = {str(item["output_path"]).split("/")[1] + ":" + item["output_path"].name: item for item in outputs}
+    if mode == "success":
+        assert set(artifacts) == {"raw:instance.json.gz", "silver:instance.parquet"}
+        assert artifacts["raw:instance.json.gz"]["payload"] == [{"value": 1}]
+        assert artifacts["silver:instance.parquet"]["df"].iloc[0]["instance_name"] == "Worker-A"
+    elif mode == "dq_failure":
+        assert set(artifacts) == {"raw:instance.json.gz", "silver_fail:instance.parquet", "silver_fail:instance.dq.json"}
+        assert artifacts["raw:instance.json.gz"]["payload"] == [{"value": 1}]
+        assert artifacts["silver_fail:instance.parquet"]["df"].iloc[0]["instance_name"] == "Worker-A"
+        reason = artifacts["silver_fail:instance.dq.json"]["payload"]
+        assert reason["instance_name"] == "Worker-A" and reason["dq_errors"] == ["dq"]
+    else:
+        assert set(artifacts) == {"raw_errors:instance.json", "silver:instance.parquet"}
+        error = artifacts["raw_errors:instance.json"]["payload"]
+        assert error["instance_name"] == "Worker-A" and error["error"] == "ValueError('method failed')"
+        error_output = artifacts["silver:instance.parquet"]
+        assert error_output["write_empty"] is True
+        assert error_output["df"].iloc[0]["instance_name"] == "Worker-A"
+        assert error_output["df"].iloc[0]["__error__"] == "ValueError('method failed')"
+        assert "ValueError('method failed')" in method_row[4]
     assert next(row for row in result.records if row[0] == "instance_identity")[1] == "Worker-A"

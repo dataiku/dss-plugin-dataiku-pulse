@@ -147,7 +147,7 @@
                     ],
                     "defaultValue": "legacy",
                     "mandatory": false,
-                    "description": "Legacy keeps the current node-ID/install-ID naming. New is reserved for opt-in worker Name matching, with legacy fallback when no match is available; switching may create a new logical instance. Runtime support is pending; keep Legacy selected for now."
+                    "description": "Legacy keeps the current node-ID/install-ID naming. New opts into matching the local external DSS URL to an enabled worker URL and using that worker's Name. If discovery is unavailable or no worker matches, naming falls back to the legacy identifier. Switching may create a new logical instance; review existing data before enabling New."
                 },
                 {
                 "name": "worker_label",
