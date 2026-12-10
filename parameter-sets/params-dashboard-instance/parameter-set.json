@@ -138,6 +138,18 @@
                 "mandatory": true
                 },
                 {
+                    "name": "worker_naming_convention",
+                    "label": "Naming Convention",
+                    "type": "SELECT",
+                    "selectChoices": [
+                        { "value": "legacy", "label": "Legacy" },
+                        { "value": "new", "label": "New" }
+                    ],
+                    "defaultValue": "legacy",
+                    "mandatory": false,
+                    "description": "Legacy keeps the current node-ID/install-ID naming. New is reserved for opt-in worker Name matching, with legacy fallback when no match is available; switching may create a new logical instance. Runtime support is pending; keep Legacy selected for now."
+                },
+                {
                 "name": "worker_label",
                 "label": "Label",
                 "type": "STRING",
