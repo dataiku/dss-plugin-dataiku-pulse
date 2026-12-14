@@ -35,6 +35,17 @@ def _write_audit_log(audit_dir: Path, rows: list[dict]) -> Path:
     return path
 
 
+def test_users_prefilter_accepts_fallback_and_rejects_blank_identity():
+    module = _load_runnable_module()
+    frame = pd.DataFrame([
+        {"message_login": " \t", "message_authUser": "arjun", "message_msgType": "application-open"},
+        {"message_login": " \t", "message_authUser": None, "message_msgType": "application-open"},
+    ], index=[10, 20])
+    result = module._prefilter_processor_input(proc_name="users", chunk=frame)
+    assert result.index.tolist() == [10]
+    assert module._prefilter_processor_input(proc_name="users", chunk=frame.drop(columns=["message_login", "message_authUser"])).empty
+
+
 def _install_common_fakes(monkeypatch, runnable_module, audit_dir: Path, *, chunk_size: int = 1):
     updates = []
     target = object()

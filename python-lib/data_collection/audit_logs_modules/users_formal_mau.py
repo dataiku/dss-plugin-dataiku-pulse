@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pandas as pd
 
+from data_collection.audit_logs_modules.user_identity import resolve_audit_login
+
 
 def _first_present(columns: set[str], candidates: list[str]) -> str | None:
     for name in candidates:
@@ -50,21 +52,8 @@ def main(df: pd.DataFrame) -> pd.DataFrame:
     if out.shape[0] == 0:
         return pd.DataFrame()
 
-    login_col = _first_present(
-        set(out.columns),
-        [
-            "message_login",
-            "message_user",
-            "message_authUser",
-            "mdc_user",
-            "login",
-        ],
-    )
-    if login_col is None:
-        return pd.DataFrame()
-
-    login_values = out[login_col].astype("string")
-    out = out[login_values.notna() & (login_values.str.len() > 0)].copy()
+    login_values = resolve_audit_login(out)
+    out = out[login_values.notna()].copy()
     login_values = login_values.loc[out.index]
     if out.shape[0] == 0:
         return pd.DataFrame()

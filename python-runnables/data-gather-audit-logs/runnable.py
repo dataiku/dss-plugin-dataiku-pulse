@@ -13,6 +13,7 @@ from dateutil.relativedelta import relativedelta
 from dataiku.runnables import ResultTable, Runnable
 
 from data_collection.audit_logs_modules.audit_paths import resolve_audit_logs_dir
+from data_collection.audit_logs_modules.user_identity import resolve_audit_login
 from data_collection.data_collection.instance import resolve_instance_identity
 from data_collection.data_normalizer import check_silver_dq, normalize_silver
 from data_collection.helper import (
@@ -238,22 +239,7 @@ def _prefilter_processor_input(*, proc_name: str, chunk: pd.DataFrame) -> pd.Dat
         if filtered.shape[0] == 0:
             return filtered
 
-        login_candidates = [
-            "message_login",
-            "message_user",
-            "message_authUser",
-            "mdc_user",
-            "login",
-        ]
-        present_login_cols = [col for col in login_candidates if col in filtered.columns]
-        if not present_login_cols:
-            return filtered.iloc[0:0]
-
-        login_mask = None
-        for col in present_login_cols:
-            current_mask = filtered[col].astype("string").fillna("").str.len() > 0
-            login_mask = current_mask if login_mask is None else (login_mask | current_mask)
-        filtered = filtered[login_mask]
+        filtered = filtered[resolve_audit_login(filtered).notna()]
         if filtered.shape[0] == 0:
             return filtered
 

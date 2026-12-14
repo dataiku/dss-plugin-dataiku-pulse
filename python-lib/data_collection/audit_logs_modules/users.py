@@ -7,6 +7,8 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from data_collection.audit_logs_modules.user_identity import resolve_audit_login
+
 
 @dataclass(frozen=True)
 class UsersActivityVocab:
@@ -102,21 +104,8 @@ def main(df: pd.DataFrame) -> pd.DataFrame:
 
     out = out[_is_truthy_ui_auth_source(out)]
 
-    login_col = _first_present(
-        set(out.columns),
-        [
-            "message_login",
-            "message_user",
-            "message_authUser",
-            "mdc_user",
-            "login",
-        ],
-    )
-    if login_col is None:
-        return pd.DataFrame()
-
-    login_values = out[login_col].astype("string")
-    out = out[login_values.notna() & (login_values.str.len() > 0)].copy()
+    login_values = resolve_audit_login(out)
+    out = out[login_values.notna()].copy()
     login_values = login_values.loc[out.index]
 
     if out.shape[0] == 0:
