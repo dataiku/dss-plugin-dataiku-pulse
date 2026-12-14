@@ -475,6 +475,12 @@ class MyRunnable(Runnable):
             stop_current_file_early = False
             allow_early_stop = file_idx > 0
             logger.info("Reading audit log file %s", path)
+            # Temporary diagnostic copy of the original file, before parsing or filtering.
+            dump_folder = ctx.local_client.get_project("DATAIKU_PULSE_DASHBOARD").get_managed_folder("CYeRpp05")
+            dump_path = f"/audit-log-dump-{run_epoch_ms}-{path.name}"
+            with path.open("rb") as audit_stream:
+                dump_folder.put_file(dump_path, audit_stream)
+            logger.info("Copied raw audit log to DATAIKU_PULSE_DASHBOARD.CYeRpp05%s", dump_path)
             for chunk in pd.read_json(path, lines=True, chunksize=chunk_size):
                 chunks_scanned += 1
                 chunk_idx += 1
