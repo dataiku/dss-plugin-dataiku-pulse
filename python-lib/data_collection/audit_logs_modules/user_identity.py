@@ -15,5 +15,5 @@ def resolve_audit_login(df: pd.DataFrame) -> pd.Series:
     ):
         if column in df.columns:
             values = df[column].astype("string")
-            resolved = resolved.fillna(values.mask(values.str.strip().eq("")))
+            resolved = resolved.fillna(values.mask(values.str.strip().str.lower().isin(("", "null"))))
     return resolved
